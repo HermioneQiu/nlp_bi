@@ -1,0 +1,72 @@
+# 监测规则 v2：三种方法 + 两种周期粒度，都可按指标覆盖
+#
+# 结构：defaults（全局） -> by_type（按指标类型） -> metrics（按指标名），后者覆盖前者。
+# 方法参数放在 methods 下，新增一种方法只要：注册一个函数 + 在 use 里加个名字。
+#
+# 周期粒度 period：
+#   day    日粒度：当期 = 当天；基期 = 前一天
+#   week   非自然周：当期 = 最近 7 天（含当天）的滚动窗口；基期 = 前一个 7 天窗口
+#          「非自然周」指不按周一~周日切，而是以当期日为右端往前滚 7 天，月初月末都不缺窗口
+#
+# 历史窗口 history_weeks：按「周」计，8 周 = 56 天。窗口太短分位数没意义。
+#
+# 三种方法：
+#   mom       环比：流量/存量用相对变动（pct），转化率用百分点差值（pp）
+#   quantile  历史 n 周的上下百分位：当期超出 P10 / P90 即异常，不依赖标准差
+#   zscore    历史 n 周的 z 值：|z| > threshold 即异常
+#
+# combine：any=任一命中即异常；all=全部命中；vote=过半命中（默认）
+#
+# 为什么默认 vote 而不是 any：三种方法在边界上会抖动。样本只有 8 个时，
+# P90 基本由单个样本决定，正常日 +0.47% 就能被顶穿（实测 11-25 误报）。
+# 要求两种方法独立确认，能压掉这类抖动，而对真异常（三法齐中）不损失灵敏度。
+
+defaults:
+  period: day                 # day | week
+  history_weeks: 8            # 历史窗口，按周计
+  align_weekday: true         # 日粒度时只取「同星期几」的历史样本（消掉周末效应）
+  min_samples: 5              # 某方法可用样本少于此数则弃权，不用它判
+  min_base: 300               # 当期基数下限：流量看自身值，转化率看分母
+  use: [mom, quantile, zscore]
+  combine: vote
+
+methods:
+  mom:                        # 环比
+    pct: 0.08                 # 流量/存量：相对变动 ±8%
+    pp: 0.005                 # 转化率：百分点 ±0.5pp
+  quantile:                   # 百分位
+    low: 0.10
+    high: 0.90
+    direction: any            # any=上下都判；up=只报上升；down=只报下降
+    min_effect: 0.02          # 业务最小幅度：变动不到 2% 就不算异常（比率用 pp，见 by_type）
+  zscore:                     # z 值
+    threshold: 4.0
+    robust: false             # true=用 median+MAD，抗历史异常污染
+
+by_type:
+  flow:
+    methods:
+      mom: {pct: 0.08}
+  ratio:
+    methods:
+      mom: {pp: 0.005}
+      quantile: {min_effect: 0.002}   # 转化率最小业务幅度 0.2pp
+  stock:                      # 存量只监测不归因，阈值可单独调
+    methods:
+      mom: {pct: 0.05}
+  composite:
+    methods:
+      mom: {pct: 0.05}
+
+metrics:
+  # 指标级覆盖示例 1：只放宽环比阈值（period 仍继承 defaults 的 day）
+  valid_credit_cust:
+    methods:
+      mom: {pct: 0.06}
+  # 指标级覆盖示例 2：通过率只报「下降」，升高不算异常
+  measure_pass_rate:
+    methods:
+      quantile: {direction: down}
+  # 指标级覆盖示例 3：想看周粒度时把下面这行打开（会摊薄单日异动，见文档说明）
+  # valid_credit_cust:
+  #   period: week

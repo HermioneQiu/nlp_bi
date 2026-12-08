@@ -1,0 +1,53 @@
+# 指标语义层：业务指标 -> 物理表字段的唯一口径来源
+#
+# types 定义指标类型及其归因策略，类型是“怎么归因”的唯一来源：
+#   contribution  流量  ：多个下钻维度分别算贡献度，选出贡献度最大的维度
+#   decompose     转化率：多个下钻维度分别拆结构效应/组内效应，选出主导解释
+#   none          存量/复合量：只监测波动，暂不支持归因
+# 下钻维度由每个指标自己的 drill_dims 指定。
+table: bank_metric
+time_field: stat_date
+dimensions: [branch, product]
+
+types:
+  flow:
+    label: 流量
+    attribution: contribution
+  ratio:
+    label: 转化率
+    attribution: decompose
+  stock:
+    label: 存量
+    attribution: none
+  composite:
+    label: 复合量
+    attribution: none
+
+metrics:
+  - name: valid_credit_cust
+    label: 有效授信客户数
+    type: flow
+    field: valid_credit_cust
+    expr: SUM(valid_credit_cust)
+    unit: 户
+    description: 当日有效授信客户数（按日汇总，可加）
+    drill_dims: [branch, product]
+
+  - name: measure_pass_rate
+    label: 测额通过率
+    type: ratio
+    numerator_field: measure_pass
+    denominator_field: measure_apply
+    expr: SUM(measure_pass) / SUM(measure_apply)
+    unit: "%"
+    description: 测额通过客户数 / 测额客户数；比率不能按维度直接相加，需按 w×r 还原
+    drill_dims: [branch, product]
+
+  # 存量 / 复合量示例：只监测、不归因（types 中 attribution: none）。
+  # 去掉注释即可验证「暂不支持归因」的分支。
+  # - name: valid_credit_stock
+  #   label: 有效授信客户数（时点）
+  #   type: stock
+  #   expr: SUM(valid_credit_cust)
+  #   unit: 户
+  #   description: 时点有效授信客户数
